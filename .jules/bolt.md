@@ -1,0 +1,3 @@
+## 2024-08-23 - Optimize memory footprint for dynamic ID hashing
+**Learning:** When generating dynamic fallback IDs via a hashing algorithm on the fly (like generating numeric Shiprocket IDs from MongoDB ObjectIDs) and resolving them back in the database, fetching the entire collection into memory with `Model.find({}).lean()` causes severe memory and CPU bottlenecks as dataset grows.
+**Action:** Always project only the minimal required fields for the computation (`Model.find({}, { _id: 1 }).lean()`) and then run a specific `Model.findById()` when the target is found to avoid moving massive payloads out of the database unnecessarily.
