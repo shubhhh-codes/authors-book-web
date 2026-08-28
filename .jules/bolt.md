@@ -1,0 +1,3 @@
+## 2025-02-27 - Mongoose Projection for Fallback ID Resolution
+**Learning:** When resolving IDs via fallback matching logic that requires loading the entire collection (like when `Product.find({}).lean()` was used to hash `_id` and find a matching numeric ID), fetching entire documents into memory creates a significant CPU/memory bottleneck as the collection grows.
+**Action:** When full collection scans are required for custom ID logic, always use Mongoose projection (`{ _id: 1 }`) to fetch only the minimum required fields, and then fetch the specific document using `findById` once a match is identified.
