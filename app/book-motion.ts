@@ -194,13 +194,34 @@ function dot(left: Axis, right: Axis) {
   return left.x * right.x + left.z * right.z;
 }
 
-function axesFor(footprint: BookFootprint) {
+// ⚡ Bolt: Performance optimization
+// Pre-allocating vectors to avoid creating objects during the animation loop.
+// In high-frequency functions like collision detection, allocating objects creates
+// heavy garbage collection pressure, leading to frame drops (stuttering).
+// Reusing these mutable module-scoped objects ensures zero-allocation per frame.
+const leftWidthAxis = { x: 0, z: 0 };
+const leftThicknessAxis = { x: 0, z: 0 };
+const rightWidthAxis = { x: 0, z: 0 };
+const rightThicknessAxis = { x: 0, z: 0 };
+const centerDelta = { x: 0, z: 0 };
+const axes = [
+  leftWidthAxis,
+  leftThicknessAxis,
+  rightWidthAxis,
+  rightThicknessAxis,
+];
+
+function updateAxes(
+  footprint: BookFootprint,
+  widthAxis: { x: number; z: number },
+  thicknessAxis: { x: number; z: number },
+) {
   const cosine = Math.cos(footprint.yaw);
   const sine = Math.sin(footprint.yaw);
-  return {
-    width: { x: cosine, z: -sine },
-    thickness: { x: sine, z: cosine },
-  };
+  widthAxis.x = cosine;
+  widthAxis.z = -sine;
+  thicknessAxis.x = sine;
+  thicknessAxis.z = cosine;
 }
 
 export function bookFootprintsOverlap(
@@ -210,18 +231,12 @@ export function bookFootprintsOverlap(
 ) {
   if (left.id === right.id) return false;
 
-  const leftAxes = axesFor(left);
-  const rightAxes = axesFor(right);
-  const axes = [
-    leftAxes.width,
-    leftAxes.thickness,
-    rightAxes.width,
-    rightAxes.thickness,
-  ];
-  const centerDelta = {
-    x: right.x - left.x,
-    z: right.z - left.z,
-  };
+  updateAxes(left, leftWidthAxis, leftThicknessAxis);
+  updateAxes(right, rightWidthAxis, rightThicknessAxis);
+
+  centerDelta.x = right.x - left.x;
+  centerDelta.z = right.z - left.z;
+
   const leftHalfWidth = left.width * left.scale * 0.5 + margin * 0.5;
   const leftHalfThickness =
     left.thickness * left.scale * 0.5 + margin * 0.5;
@@ -233,11 +248,11 @@ export function bookFootprintsOverlap(
   return axes.every((axis) => {
     const distance = Math.abs(dot(centerDelta, axis));
     const leftRadius =
-      leftHalfWidth * Math.abs(dot(leftAxes.width, axis)) +
-      leftHalfThickness * Math.abs(dot(leftAxes.thickness, axis));
+      leftHalfWidth * Math.abs(dot(leftWidthAxis, axis)) +
+      leftHalfThickness * Math.abs(dot(leftThicknessAxis, axis));
     const rightRadius =
-      rightHalfWidth * Math.abs(dot(rightAxes.width, axis)) +
-      rightHalfThickness * Math.abs(dot(rightAxes.thickness, axis));
+      rightHalfWidth * Math.abs(dot(rightWidthAxis, axis)) +
+      rightHalfThickness * Math.abs(dot(rightThicknessAxis, axis));
     return distance < leftRadius + rightRadius;
   });
 }
