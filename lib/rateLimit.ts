@@ -39,7 +39,7 @@ export interface RateLimitResult {
 export function getClientIp(request: Request): string {
   const forwarded = request.headers.get('x-forwarded-for');
   const realIp = request.headers.get('x-real-ip');
-  return (forwarded ? forwarded.split(',')[0].trim() : (realIp || '127.0.0.1')).trim();
+  return (forwarded ? forwarded.split(',')[0].trim() : (realIp || 'unknown')).trim();
 }
 
 /**

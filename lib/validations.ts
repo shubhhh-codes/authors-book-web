@@ -318,7 +318,12 @@ export function errorResponse(message: string, status: number = 400): Response {
 }
 
 export function successResponse<T>(data: T, status: number = 200): Response {
-  return Response.json(data, { status });
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json',
+    },
+  });
 }
 
 /** Escape special regex characters in user input to prevent ReDoS */

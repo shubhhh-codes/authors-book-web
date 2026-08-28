@@ -12,7 +12,9 @@ export interface CatalogEvent {
     | 'order_processed'
     | 'order_failed'
     | 'variant_mapping_stored'
-    | 'variant_mapping_failed';
+    | 'variant_mapping_failed'
+    | 'catalog_collection_lookup'
+    | 'catalog_collection_lookup_failed';
   productId?: string | number;
   orderId?: string | number;
   variantCount?: number;
@@ -28,7 +30,11 @@ export function logCatalogEvent(event: CatalogEvent): void {
     ...event,
   };
 
-  if (event.type === 'sync_failed' || event.type === 'order_failed') {
+  if (
+    event.type === 'sync_failed' ||
+    event.type === 'order_failed' ||
+    event.type === 'catalog_collection_lookup_failed'
+  ) {
     console.error(`[Shiprocket:Event]`, JSON.stringify(logData));
   } else if (event.type === 'sync_retry' || event.type === 'rate_limited') {
     console.warn(`[Shiprocket:Event]`, JSON.stringify(logData));
@@ -37,7 +43,11 @@ export function logCatalogEvent(event: CatalogEvent): void {
   }
 }
 
-export function captureWebhookError(context: string, error: unknown, metadata?: Record<string, unknown>): void {
+export function captureWebhookError(
+  context: string,
+  error: unknown,
+  metadata?: Record<string, unknown>
+): void {
   const errorMessage = error instanceof Error ? error.message : String(error);
   const stack = error instanceof Error ? error.stack : undefined;
 
