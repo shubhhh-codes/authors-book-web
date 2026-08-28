@@ -1,0 +1,3 @@
+## 2026-08-27 - [MongoDB Mongoose Projection Performance]
+**Learning:** Performing a global fallback fetch for large collections using `Model.find({}).lean()` loads every single field of every document into node memory simultaneously, creating huge memory usage spikes and CPU bottleneck for garbage collection, especially on large datasets.
+**Action:** When a fallback or fuzzy match requires loading many documents and processing them in application logic, always use Mongoose field projection (e.g., `Model.find({}, { _id: 1, numericId: 1 }).lean()`) to only fetch the exact fields required for the matching algorithm. Once the match is found, do a second query `Model.findById(match._id)` to fetch the single full document.
