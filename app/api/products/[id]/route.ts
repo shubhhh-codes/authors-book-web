@@ -25,8 +25,13 @@ export async function GET(
       }).lean();
 
       if (!product) {
-        const all = await Product.find({}).lean();
-        product = all.find((p) => toNumericId(p._id, 0) === targetNum || toNumericId(p._id, 1) === targetNum) || null;
+        // Fetch only _id to prevent massive memory allocation for the full collection
+        const allIds = await Product.find({}, { _id: 1 }).lean();
+        const matchedIdDoc = allIds.find((p) => toNumericId(p._id, 0) === targetNum || toNumericId(p._id, 1) === targetNum);
+
+        if (matchedIdDoc) {
+          product = await Product.findById(matchedIdDoc._id).lean();
+        }
       }
     }
 

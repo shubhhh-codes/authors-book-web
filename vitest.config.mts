@@ -9,6 +9,7 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    globals: true,
     setupFiles: ['./vitest.setup.ts'],
     // Explicit include list: only pick up tests we know work
     include: [
