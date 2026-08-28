@@ -1,18 +1,30 @@
 import { connectDB } from '@/lib/db';
-import Product from '@/lib/schemas/Product';
 import { errorResponse, successResponse, getSafeErrorMessage } from '@/lib/validations';
-import { toNumericId } from '@/lib/services/catalogTransform';
 import { checkRateLimit } from '@/lib/rateLimit';
 import { getCachedCatalogData } from '@/lib/services/catalogCache';
+import { buildVirtualGenreCollections, buildDbBackedCollections } from '@/lib/catalog/collections';
+import {
+  CatalogCollectionsResponseSchema,
+  validateCatalogResponse,
+} from '@/lib/catalog/validators';
+import { findDuplicateIds } from '@/lib/catalog/ids';
+import { logCatalogEvent } from '@/lib/logger';
 
 /**
  * GET /api/collections
  *
- * Returns all available collections derived from the product catalogue.
- * Collections are grouped by type: books (genre), bookmarks (tags), and authors (vendor).
+ * Returns catalog collections for Shiprocket.
+ *
+ * Design:
+ *  - DB-backed collections (from the Collection model) are returned first
+ *    with IDs derived from their MongoDB _id — stable across slug changes.
+ *  - Virtual genre-derived collections are derived from canonical genre atoms
+ *    in the CANONICAL_GENRES allowlist only.
+ *  - Vendor/raw tag combinations are NOT exposed as collections — they are
+ *    storefront-only concerns, not Shiprocket catalog entities.
  *
  * Query params:
- *   type  – filter to a specific group: "books" | "bookmarks" | "authors"
+ *   type  – filter to "books" | "genre" (default: all)
  */
 export async function GET(request: Request): Promise<Response> {
   try {
@@ -39,87 +51,71 @@ export async function GET(request: Request): Promise<Response> {
     const { searchParams } = new URL(request.url);
     const typeFilter = searchParams.get('type') || '';
 
-    const cacheKey = `catalog:collections:${typeFilter}`;
+    const cacheKey = `catalog:collections:v2:${typeFilter}`;
 
     const cachedCollections = await getCachedCatalogData(cacheKey, 3600, async () => {
-      const [genres, bookmarkTags, vendors] = await Promise.all([
-        Product.distinct('genre', { published: true, genre: { $nin: [null, ''] } }),
-        Product.distinct('tags', {
-          published: true,
-          type: { $regex: /bookmark/i },
-          tags: { $nin: [null, ''] },
-        }),
-        Product.distinct('vendor', { published: true, vendor: { $nin: [null, ''] } }),
-      ]);
+      // DB-backed collections first (stable MongoDB-backed IDs)
+      const dbCollections = await buildDbBackedCollections();
 
-      const bookCollections = genres.map((genre: string) => {
-        const handle = genre.toLowerCase().replace(/\s+/g, '-');
-        const numericId = toNumericId(handle, 0);
-        return {
-          id: numericId,
-          handle,
-          name: genre,
-          title: genre,
-          body_html: `<p>Curated books in ${genre}</p>`,
-          image: { src: '' },
-          type: 'books',
-          href: `/shop?genre=${encodeURIComponent(genre)}`,
-          apiUrl: `/api/products/collection/${encodeURIComponent(handle)}?by=genre`,
-        };
-      });
+      // Virtual genre-derived collections (canonical genres only)
+      const genreCollections = await buildVirtualGenreCollections();
 
-      const bookmarkCollections = [...new Set<string>(bookmarkTags.flat())].map((tag: string) => {
-        const handle = tag.toLowerCase().replace(/\s+/g, '-');
-        const name = tag.charAt(0).toUpperCase() + tag.slice(1);
-        const numericId = toNumericId(handle, 0);
-        return {
-          id: numericId,
-          handle,
-          name,
-          title: name,
-          body_html: `<p>Bookmarks tagged ${name}</p>`,
-          image: { src: '' },
-          type: 'bookmarks',
-          href: `/shop?tag=${encodeURIComponent(tag)}&type=bookmark`,
-          apiUrl: `/api/products/collection/${encodeURIComponent(handle)}?by=tag`,
-        };
-      });
+      // Merge: DB-backed entries take precedence over virtual genre entries
+      // for the same slug (avoid duplicates when a genre has been promoted to DB)
+      const dbHandles = new Set(dbCollections.map((c) => c.handle));
+      const dedupedGenreCollections = genreCollections.filter(
+        (c) => !dbHandles.has(c.handle)
+      );
 
-      const authorCollections = vendors.map((vendor: string) => {
-        const handle = vendor.toLowerCase().replace(/\s+/g, '-');
-        const numericId = toNumericId(handle, 0);
-        return {
-          id: numericId,
-          handle,
-          name: vendor,
-          title: vendor,
-          body_html: `<p>Works by ${vendor}</p>`,
-          image: { src: '' },
-          type: 'authors',
-          href: `/shop?vendor=${encodeURIComponent(vendor)}`,
-          apiUrl: `/api/products/collection/${encodeURIComponent(handle)}?by=vendor`,
-        };
-      });
+      let collections = [...dbCollections, ...dedupedGenreCollections];
 
-      let collections: unknown[] = [
-        ...bookCollections,
-        ...bookmarkCollections,
-        ...authorCollections,
-      ];
+      // Apply type filter
+      if (typeFilter === 'books') {
+        collections = collections.filter((c) => c.type === 'books');
+      } else if (typeFilter === 'genre') {
+        collections = collections.filter((c) => c.type === 'genre');
+      }
 
-      if (typeFilter === 'books') collections = bookCollections;
-      else if (typeFilter === 'bookmarks') collections = bookmarkCollections;
-      else if (typeFilter === 'authors') collections = authorCollections;
+      // Collision detection
+      const collectionIdDupes = findDuplicateIds(collections.map((c) => c.id));
+      if (collectionIdDupes.length > 0) {
+        logCatalogEvent({
+          type: 'sync_failed',
+          error: `Duplicate collection IDs detected: ${collectionIdDupes.join(', ')}`,
+        });
+      }
 
-      return {
+      const handleDupes = (() => {
+        const seen = new Set<string>();
+        const dupes: string[] = [];
+        for (const c of collections) {
+          if (seen.has(c.handle)) dupes.push(c.handle);
+          seen.add(c.handle);
+        }
+        return dupes;
+      })();
+      if (handleDupes.length > 0) {
+        logCatalogEvent({
+          type: 'sync_failed',
+          error: `Duplicate collection handles detected: ${handleDupes.join(', ')}`,
+        });
+      }
+
+      const responseData = {
         collections,
-        meta: {
-          total: collections.length,
-          books: bookCollections.length,
-          bookmarks: bookmarkCollections.length,
-          authors: authorCollections.length,
-        },
+        meta: { total: collections.length },
       };
+
+      // Runtime validation
+      const validation = validateCatalogResponse(CatalogCollectionsResponseSchema, responseData);
+      if (!validation.success) {
+        logCatalogEvent({
+          type: 'sync_failed',
+          error: `Collections response validation failed: ${validation.error}`,
+        });
+      }
+
+      return responseData;
     });
 
     return successResponse(cachedCollections);
